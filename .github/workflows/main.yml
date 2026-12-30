@@ -22,16 +22,12 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -39,7 +35,6 @@ jobs:
           gradle-version: '8.9'
 
       - name: Extract Android project
-        shell: bash
         run: |
           ZIP_FILE="TikTak-Store-Android-APK-Project.zip"
 
@@ -49,55 +44,38 @@ jobs:
             exit 1
           fi
 
-          mkdir -p extracted
-          unzip -o "$ZIP_FILE" -d extracted
+          mkdir -p android-project
+          unzip -o "$ZIP_FILE" -d android-project
 
-      - name: Locate Android Gradle project
-        shell: bash
+      - name: Find Android project
+        id: project
         run: |
-          PROJECT_FILE=$(find extracted -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            | head -n 1)
+          PROJECT_DIR=$(find android-project -type f \( -name settings.gradle -o -name settings.gradle.kts \) -printf '%h\n' | head -n 1)
 
-          if [ -z "$PROJECT_FILE" ]; then
-            PROJECT_FILE=$(find extracted -type f \
-              \( -name build.gradle -o -name build.gradle.kts \) \
-              | head -n 1)
-          fi
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: Gradle project files not found"
-            find extracted -maxdepth 5 -type f
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: settings.gradle not found"
+            find android-project -maxdepth 4 -type f
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Android project found at: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project: $PROJECT_DIR"
 
       - name: Build APK
-        shell: bash
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon
-
-      - name: Find APK
-        shell: bash
-        run: |
-          APK_FILE=$(find "$PROJECT_DIR" -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
-            | head -n 1)
-
-          if [ -z "$APK_FILE" ]; then
-            echo "ERROR: APK file not generated"
-            exit 1
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            echo "Gradle wrapper not found; using installed Gradle"
+            gradle --no-daemon assembleDebug
           fi
-
-          cp "$APK_FILE" "$GITHUB_WORKSPACE/TikTak-Store-APK-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TikTak-Store-APK
-          path: TikTak-Store-APK-debug.apk
+          name: TikTak-Store-Android-APK
+          path: android-project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
