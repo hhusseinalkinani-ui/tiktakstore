@@ -24,39 +24,43 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: |
-          set -e
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Find Android project
+      - name: Accept Android licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract Android project
         shell: bash
         run: |
           set -e
-          if ! find . -type f -name gradlew | grep -q .; then
-            ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
-            if [ -n "$ZIP_FILE" ]; then
-              mkdir -p android-project
-              unzip -q "$ZIP_FILE" -d android-project
-            fi
-          fi
-          GRADLEW=$(find . -type f -name gradlew | head -n 1)
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: Android Gradle project or gradlew not found"
+
+          ZIP_FILE=$(find . -type f -iname '*Android*APK*Project*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Android project ZIP not found"
+            find . -maxdepth 3 -type f
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$GRADLEW")
+
+          mkdir -p "$RUNNER_TEMP/tiktak-project"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/tiktak-project"
+
+          PROJECT_DIR=$(dirname "$(find "$RUNNER_TEMP/tiktak-project" -name settings.gradle -type f | head -n 1)")
+
+          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: Android Gradle files are incomplete"
+            exit 1
+          fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build APK
@@ -64,14 +68,12 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_DIR"
-          chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Tik-Tak-Store-APK
-          path: |
-            **/build/outputs/apk/debug/*.apk
+          name: TikTak-Store-Android-APK
+          path: ${{ runner.temp }}/tiktak-project/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
