@@ -21,40 +21,83 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-          packages: platform-tools
 
       - name: Install Android SDK packages
+        shell: bash
         run: |
-          sdkmanager --install \
+          yes | sdkmanager --licenses || true
+          sdkmanager \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extract Android project
-        run: |
-          unzip -o TikTak-Store-Android-APK-Project.zip -d .
-          find . -name gradlew -type f
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Extract Android project
+        shell: bash
         run: |
-          GRADLEW=$(find . -name gradlew -type f | head -n 1)
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found"
+          ZIP_FILE="TikTak-Store-Android-APK-Project.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Android project ZIP not found"
+            ls -la
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$GRADLEW")
+
+          mkdir -p extracted
+          unzip -o "$ZIP_FILE" -d extracted
+
+      - name: Locate Android Gradle project
+        shell: bash
+        run: |
+          PROJECT_FILE=$(find extracted -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            PROJECT_FILE=$(find extracted -type f \
+              \( -name build.gradle -o -name build.gradle.kts \) \
+              | head -n 1)
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: Gradle project files not found"
+            find extracted -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found at: $PROJECT_DIR"
+
+      - name: Build APK
+        shell: bash
+        run: |
           cd "$PROJECT_DIR"
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          gradle assembleDebug --no-daemon
+
+      - name: Find APK
+        shell: bash
+        run: |
+          APK_FILE=$(find "$PROJECT_DIR" -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            | head -n 1)
+
+          if [ -z "$APK_FILE" ]; then
+            echo "ERROR: APK file not generated"
+            exit 1
+          fi
+
+          cp "$APK_FILE" "$GITHUB_WORKSPACE/TikTak-Store-APK-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TikTak-Store-APK
-          path: "**/build/outputs/apk/debug/*.apk"
+          path: TikTak-Store-APK-debug.apk
           if-no-files-found: error
