@@ -24,14 +24,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android licenses
+      - name: Prepare Android SDK
         shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -e
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -46,21 +57,24 @@ jobs:
           ZIP_FILE=$(find . -type f -iname '*Android*APK*Project*.zip' | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Android project ZIP not found"
-            find . -maxdepth 3 -type f
+            echo "Android project ZIP not found"
+            find . -maxdepth 4 -type f
             exit 1
           fi
 
           mkdir -p "$RUNNER_TEMP/tiktak-project"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/tiktak-project"
 
-          PROJECT_DIR=$(dirname "$(find "$RUNNER_TEMP/tiktak-project" -name settings.gradle -type f | head -n 1)")
+          SETTINGS=$(find "$RUNNER_TEMP/tiktak-project" \
+            -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
 
-          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
-            echo "ERROR: Android Gradle files are incomplete"
+          if [ -z "$SETTINGS" ]; then
+            echo "Gradle settings file not found"
+            find "$RUNNER_TEMP/tiktak-project" -maxdepth 5 -type f
             exit 1
           fi
 
+          PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build APK
@@ -73,7 +87,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TikTak-Store-Android-APK
-          path: ${{ runner.temp }}/tiktak-project/**/app/build/outputs/apk/debug/app-debug.apk
+          name: TikTak-Store-APK
+          path: ${{ runner.temp }}/tiktak-project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
